@@ -37,3 +37,22 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{
 .legal-links a{display:inline-flex;align-items:center;border:0;background:none;padding:0;color:#737983;font:inherit;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .dark .legal-links a{color:#aeb5c0}
 @media(max-width:700px) and (hover:none) and (pointer:coarse){.legal-links a{min-height:44px}}
+
+/* 직접 그린 서명과 도장 이미지를 현재 편집 문서에 첨부합니다. */
+.signature-editor{margin:22px 0 4px;padding:19px;border:1px solid #dbe3ee;border-radius:14px;background:#f7f9fd}
+.signature-editor h3{margin:0 0 7px;font-size:17px}.signature-editor p{font-size:12px;line-height:1.8;color:#606b78;margin:7px 0 15px}
+.signature-editor .optional{display:inline-block;font-size:11px;font-weight:600;background:#e4e7f5;border-radius:5px;padding:2px 7px;margin-left:6px}
+.signature-label{display:block;font-size:13px;font-weight:750;margin-bottom:8px}
+#signature-pad{display:block;width:100%;height:auto;aspect-ratio:32/9;min-height:110px;background:#fff;border:2px dashed #a9b4c9;border-radius:11px;touch-action:none;cursor:crosshair}
+.signature-actions{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin-top:11px}
+.stamp-upload{display:inline-flex;align-items:center;justify-content:center;min-height:44px;background:#e9eafa;border-radius:10px;color:#343c68;padding:9px 12px;cursor:pointer;font-weight:800;font-size:12px}
+.stamp-upload input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.stamp-upload:focus-within{outline:3px solid #6366f1;outline-offset:2px}
+.stamp-preview{display:block;max-width:190px;max-height:90px;object-fit:contain;margin-top:10px;padding:6px;background:#fff;border:1px solid #dce2ed;border-radius:9px}
+.stamp-preview[hidden]{display:none}
+.signature-editor .signature-status{font-weight:700;color:#4b5790;margin:10px 0 0}
+.signature-editor .signature-legal{margin:9px 0 0;font-size:11px}
+.dark .signature-editor{background:#1c2027;border-color:#353b46}.dark .signature-editor p{color:#b9c0cb}.dark .signature-editor .optional{background:#30364b;color:#ccd4f8}
+.dark .stamp-upload{background:#2b3249;color:#d8e1ff}
+.dark .signature-editor .signature-status{color:#acbaff}
+@media(max-width:700px){.signature-editor{padding:14px}.signature-actions>*{flex:1 1 100%;text-align:center}}

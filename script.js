@@ -75,6 +75,125 @@ function clearSearch() {
   render();
 }
 
+
+// 손그림 서명과 도장 이미지는 현재 편집 중 메모리에서만 관리합니다.
+let signatureData = null;
+let stampData = null;
+
+function setupSignaturePad() {
+  signatureData = null;
+  stampData = null;
+  const canvas = document.getElementById("signature-pad");
+  const clear = document.getElementById("signature-clear");
+  const upload = document.getElementById("stamp-upload");
+  const resetStamp = document.getElementById("stamp-clear");
+  const preview = document.getElementById("stamp-preview");
+  const status = document.getElementById("signature-status");
+  if (!canvas || !clear || !upload || !resetStamp || !preview || !status) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    status.textContent = "이 브라우저에서는 서명 그림을 사용할 수 없습니다. 도장 이미지 업로드를 이용하세요.";
+    return;
+  }
+  ctx.strokeStyle = "#172032";
+  ctx.fillStyle = "#172032";
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  let drawing = false;
+  let currentPointer = null;
+  let hasInk = false;
+  const getPoint = event => {
+    const rect = canvas.getBoundingClientRect();
+    return {x: (event.clientX - rect.left) / rect.width * canvas.width,
+      y: (event.clientY - rect.top) / rect.height * canvas.height};
+  };
+  canvas.addEventListener("pointerdown", event => {
+    if (event.button !== undefined && event.button !== 0 && event.pointerType !== "touch") return;
+    event.preventDefault();
+    const p = getPoint(event);
+    drawing = true;
+    currentPointer = event.pointerId;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(p.x + .05, p.y + .05);
+    ctx.stroke();
+    hasInk = true;
+    canvas.setPointerCapture?.(event.pointerId);
+  });
+  canvas.addEventListener("pointermove", event => {
+    if (!drawing || event.pointerId !== currentPointer) return;
+    event.preventDefault();
+    const p = getPoint(event);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+  });
+  const finish = event => {
+    if (!drawing || event.pointerId !== currentPointer) return;
+    drawing = false;
+    currentPointer = null;
+    signatureData = hasInk ? canvas.toDataURL("image/png") : null;
+    status.textContent = signatureData ? "그린 서명이 미리보기와 인쇄에 포함됩니다." : "서명이 비어 있습니다.";
+  };
+  canvas.addEventListener("pointerup", finish);
+  canvas.addEventListener("pointercancel", finish);
+  clear.addEventListener("click", () => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    signatureData = null;
+    hasInk = false;
+    drawing = false;
+    currentPointer = null;
+    status.textContent = "그린 서명을 지웠습니다.";
+  });
+  upload.addEventListener("change", () => {
+    const file = upload.files?.[0];
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 2 * 1048576) {
+      stampData = null;
+      preview.removeAttribute("src");
+      preview.hidden = true;
+      upload.value = "";
+      status.textContent = "PNG·JPG·WebP 이미지 중 2MB 이하 파일만 사용할 수 있습니다.";
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (!upload.isConnected) return;
+      const result = typeof reader.result === "string" ? reader.result : "";
+      if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(result)) {
+        status.textContent = "이미지 파일을 읽지 못했습니다.";
+        return;
+      }
+      stampData = result;
+      preview.src = result;
+      preview.hidden = false;
+      status.textContent = "선택한 이미지가 문서 미리보기와 인쇄에 포함됩니다.";
+    };
+    reader.onerror = () => {status.textContent = "도장 이미지를 불러오지 못했습니다.";};
+    reader.readAsDataURL(file);
+  });
+  resetStamp.addEventListener("click", () => {
+    stampData = null;
+    upload.value = "";
+    preview.removeAttribute("src");
+    preview.hidden = true;
+    status.textContent = "도장 이미지를 지웠습니다.";
+  });
+}
+
+// 서명란이 있으면 그 바로 아래에 넣고, 없으면 문서 끝에 별도 섹션을 만듭니다.
+function decoratePrintTemplate(template) {
+  const assets = [];
+  if (signatureData && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(signatureData))
+    assets.push('<span><b>작성자 서명</b><img alt="사용자가 그린 서명" src="' + signatureData + '"></span>');
+  if (stampData && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(stampData))
+    assets.push('<span><b>도장·로고 이미지</b><img alt="첨부한 도장 이미지" src="' + stampData + '"></span>');
+  if (!assets.length) return template;
+  const attachment = '<div class="embedded-signatures">' + assets.join("") + '</div>';
+  const signature = /(<div class="signature-line">[\s\S]*?<\/div>)/;
+  return signature.test(template) ? template.replace(signature, '$1' + attachment) : template + attachment;
+}
+
 // 선택한 문서의 입력 화면을 엽니다.
 function openDoc(id) {
   const doc = docs.find(item => item.id === id);
@@ -87,7 +206,19 @@ function openDoc(id) {
   editor.innerHTML = `<button type="button" class="btn secondary editor-back" onclick="closeEditor()">← 문서 목록으로</button><h2>${doc.name}</h2><p class="desc">${doc.desc}</p><div class="formgrid">${doc.fields.map(field => {
     const required = requiredKeys.includes(field[0]);
     return `<div class="field ${field[2] === "textarea" ? "full" : ""}"><label for="field-${field[0]}">${field[1]}${required ? '<span class="required-mark">*</span>' : ""}</label>${field[2] === "textarea" ? `<textarea id="field-${field[0]}" placeholder="${field[1]}을 입력하세요"></textarea>` : `<input id="field-${field[0]}" type="${field[2]}" placeholder="${field[1]}을 입력하세요">`}</div>`;
-  }).join("")}</div><div id="formError" class="form-error" role="alert"></div><div class="actions"><button type="button" class="btn secondary" onclick="resetDraft('${doc.id}')">작성 내용 초기화</button><button type="button" class="btn primary" onclick="previewDoc('${doc.id}')">미리보기</button><button type="button" class="btn secondary" onclick="closeDoc()">닫기</button></div>`;
+  }).join("")}</div>
+  <section class="signature-editor" aria-labelledby="signature-title">
+    <h3 id="signature-title">서명·도장 넣기 <span class="optional">선택</span></h3>
+    <p>이 문서에 손그림 서명이나 도장·회사 로고 이미지를 첨부할 수 있습니다. 입력한 이미지는 서버로 전송하거나 자동 저장하지 않습니다.</p>
+    <label class="signature-label" for="signature-pad">손가락·마우스로 서명하기</label>
+    <canvas id="signature-pad" width="640" height="180" aria-label="직접 서명 그리기" role="img"></canvas>
+    <div class="signature-actions"><button id="signature-clear" class="btn secondary" type="button">서명 지우기</button><label class="stamp-upload">도장·로고 이미지 선택<input id="stamp-upload" type="file" accept="image/png,image/jpeg,image/webp"></label><button id="stamp-clear" class="btn secondary" type="button">이미지 제거</button></div>
+    <img id="stamp-preview" class="stamp-preview" alt="선택한 도장 또는 로고 미리보기" hidden>
+    <p id="signature-status" class="signature-status" role="status" aria-live="polite">서명 또는 이미지를 추가한 뒤 미리보기를 확인하세요.</p>
+    <p class="signature-legal">그림 형태의 서명 삽입 기능으로, 본인 인증이나 법적 전자서명 서비스를 제공하지 않습니다. PDF로 보관할 경우 미리보기 화면의 인쇄 창에서 ‘PDF로 저장’을 선택하세요.</p>
+  </section><div id="formError" class="form-error" role="alert"></div><div class="actions"><button type="button" class="btn secondary" onclick="resetDraft('${doc.id}')">작성 내용 초기화</button><button type="button" class="btn primary" onclick="previewDoc('${doc.id}')">미리보기</button><button type="button" class="btn secondary" onclick="closeDoc()">닫기</button></div>`;
+
+  setupSignaturePad();
 
   // 이전 작성 내용을 복원합니다.
   let savedDraft=null;try{savedDraft=sessionStorage.getItem(`munsudam-draft-${doc.id}`);}catch{}
@@ -127,6 +258,15 @@ function resetDraft(id) {
     const input = document.getElementById(`field-${field[0]}`);
     if (input) input.value = "";
   });
+  signatureData = null;
+  stampData = null;
+  const signPad = document.getElementById("signature-pad");
+  signPad?.getContext("2d")?.clearRect(0, 0, signPad.width, signPad.height);
+  const stampPreview = document.getElementById("stamp-preview");
+  stampPreview?.removeAttribute("src");
+  if (stampPreview) stampPreview.hidden = true;
+  const stampInput = document.getElementById("stamp-upload");
+  if (stampInput) stampInput.value = "";
   const error = document.getElementById("formError");
   if (error) {
     error.textContent = "";
@@ -136,6 +276,8 @@ function resetDraft(id) {
 
 // 작성 화면을 닫습니다.
 function closeDoc() {
+  signatureData = null;
+  stampData = null;
   editor.classList.add("hidden");
   editor.innerHTML = "";
 }
@@ -232,17 +374,17 @@ function previewDoc(id) {
   if (errorBox) errorBox.classList.remove("show");
 
   const template = buildPrintTemplate(doc, values);
-  sessionStorage.removeItem(`munsudam-draft-${doc.id}`);
   const win = window.open("", "_blank");
   if (!win) {
     alert("팝업이 차단되었습니다. 팝업을 허용한 뒤 다시 시도해 주세요.");
     return;
   }
 
+  try { sessionStorage.removeItem(`munsudam-draft-${doc.id}`); } catch {}
   // 실제 A4 문서처럼 보이는 인쇄 전용 화면을 만듭니다.
   win.document.write(`<!doctype html><html lang="ko"><head><meta charset="UTF-8"><title>${escapeHtml(doc.name)} - 문서담</title><style>
   @page{size:A4;margin:0}*{box-sizing:border-box}body{margin:0 auto;width:210mm;max-width:210mm;min-height:297mm;padding:14mm;border:1.2px solid #222;color:#111;background:#fff;font-family:"Noto Sans KR","Malgun Gothic",Arial,sans-serif;font-size:13px;line-height:1.7}
-  h1{margin:5mm 0 12mm;text-align:center;font-size:25px;letter-spacing:.16em}.info{border-top:2px solid #222;border-bottom:1px solid #222;margin-bottom:8mm}.info-row{display:grid;grid-template-columns:39mm 1fr;min-height:11mm;border-bottom:1px solid #d3d3d3}.info-row:last-child{border-bottom:0}.label{display:flex;align-items:center;padding:3mm 4mm;font-weight:700;background:#f6f6f6;border-right:1px solid #d3d3d3}.value{display:flex;align-items:center;padding:3mm 4mm;overflow-wrap:anywhere}.section{margin-bottom:6mm;break-inside:avoid}.section-title{padding:2.5mm 4mm;border:1px solid #999;border-bottom:0;font-weight:700;background:#f6f6f6}.section-body{padding:4mm;border:1px solid #999;overflow-wrap:anywhere}.resignation-text,.formal-text,.loan-intro{margin:13mm 4mm;text-align:center;font-size:15px;line-height:2.2}.confirmation{margin:10mm 0 8mm;text-align:center;font-size:14px}.date-line{margin-top:10mm;text-align:right}.signature-line{margin-top:5mm;text-align:right}.recipient{margin-top:12mm;text-align:center;font-size:16px;font-weight:700}.terms{margin:7mm 4mm;line-height:2.1}.two-sign{margin-top:9mm;display:grid;gap:5mm;text-align:right}.approval{border:1px solid #222;padding:3mm;margin-bottom:6mm;text-align:right;font-weight:700}.small-document{height:100%;display:flex;flex-direction:column;justify-content:space-between}.receipt-copy{height:124mm;break-inside:avoid}.receipt-copy h2{margin:0 0 5mm;text-align:center;font-size:21px;letter-spacing:.14em}.receipt{border:2px solid #222;padding:7mm;margin:0}.cut-line{text-align:center;color:#777;font-size:11px;height:8mm;line-height:8mm;overflow:hidden;white-space:nowrap}.receipt-copy .signature-line{margin-top:4mm}.receipt-row{display:flex;justify-content:space-between;gap:10mm;padding:4mm 0;border-bottom:1px solid #bbb}.receipt-amount{padding:10mm 0;text-align:center;font-size:24px;font-weight:800;border-bottom:1px solid #222}.print-tools{position:fixed;top:15px;right:15px;display:flex;gap:8px;z-index:10}.print-tools button{border:0;border-radius:8px;padding:9px 14px;background:#111;color:#fff;font-size:13px;font-weight:700;cursor:pointer}.print-tools .close{background:#e9e9e9;color:#222}.info,.receipt,.section,.two-sign,.signature-line,.date-line{break-inside:avoid}.section-body{overflow-wrap:anywhere;word-break:break-word}@media print{body{max-width:none;min-height:273mm;border:1.2px solid #222}.print-tools{display:none}}</style></head><body><div class="print-tools"><button type="button" onclick="window.print()">🖨 인쇄하기</button><button type="button" class="close" onclick="window.close()">닫기</button></div>${template}</body></html>`);
+  h1{margin:5mm 0 12mm;text-align:center;font-size:25px;letter-spacing:.16em}.info{border-top:2px solid #222;border-bottom:1px solid #222;margin-bottom:8mm}.info-row{display:grid;grid-template-columns:39mm 1fr;min-height:11mm;border-bottom:1px solid #d3d3d3}.info-row:last-child{border-bottom:0}.label{display:flex;align-items:center;padding:3mm 4mm;font-weight:700;background:#f6f6f6;border-right:1px solid #d3d3d3}.value{display:flex;align-items:center;padding:3mm 4mm;overflow-wrap:anywhere}.section{margin-bottom:6mm;break-inside:avoid}.section-title{padding:2.5mm 4mm;border:1px solid #999;border-bottom:0;font-weight:700;background:#f6f6f6}.section-body{padding:4mm;border:1px solid #999;overflow-wrap:anywhere}.resignation-text,.formal-text,.loan-intro{margin:13mm 4mm;text-align:center;font-size:15px;line-height:2.2}.confirmation{margin:10mm 0 8mm;text-align:center;font-size:14px}.date-line{margin-top:10mm;text-align:right}.signature-line{margin-top:5mm;text-align:right}.recipient{margin-top:12mm;text-align:center;font-size:16px;font-weight:700}.terms{margin:7mm 4mm;line-height:2.1}.two-sign{margin-top:9mm;display:grid;gap:5mm;text-align:right}.approval{border:1px solid #222;padding:3mm;margin-bottom:6mm;text-align:right;font-weight:700}.small-document{height:100%;display:flex;flex-direction:column;justify-content:space-between}.receipt-copy{height:124mm;break-inside:avoid}.receipt-copy h2{margin:0 0 5mm;text-align:center;font-size:21px;letter-spacing:.14em}.receipt{border:2px solid #222;padding:7mm;margin:0}.cut-line{text-align:center;color:#777;font-size:11px;height:8mm;line-height:8mm;overflow:hidden;white-space:nowrap}.receipt-copy .signature-line{margin-top:4mm}.receipt-row{display:flex;justify-content:space-between;gap:10mm;padding:4mm 0;border-bottom:1px solid #bbb}.receipt-amount{padding:10mm 0;text-align:center;font-size:24px;font-weight:800;border-bottom:1px solid #222}.embedded-signatures{display:flex;align-items:end;justify-content:flex-end;gap:6mm;margin:2mm 0 6mm;break-inside:avoid}.embedded-signatures span{display:flex;flex-direction:column;align-items:center;font-size:10px;color:#555}.embedded-signatures img{display:block;max-width:38mm;max-height:17mm;object-fit:contain;margin-top:1mm}.print-tools{position:fixed;top:15px;right:15px;display:flex;gap:8px;z-index:10}.print-tools button{border:0;border-radius:8px;padding:9px 14px;background:#111;color:#fff;font-size:13px;font-weight:700;cursor:pointer}.print-tools .close{background:#e9e9e9;color:#222}.info,.receipt,.section,.two-sign,.signature-line,.date-line{break-inside:avoid}.section-body{overflow-wrap:anywhere;word-break:break-word}@media print{body{max-width:none;min-height:273mm;border:1.2px solid #222}.print-tools{display:none}}</style></head><body><div class="print-tools"><button type="button" onclick="window.print()">인쇄 / PDF로 저장</button><button type="button" class="close" onclick="window.close()">닫기</button></div>${decoratePrintTemplate(template)}</body></html>`);
   win.document.close();
 }
 
